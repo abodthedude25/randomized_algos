@@ -1,54 +1,95 @@
 package election;
 
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+/**
+ * Tournament Tree Leader Election
+ * 
+ * From Theorem 8.8: Using 2-process Poison Pill with ε = 0.5,
+ * each match completes in O(1) expected steps.
+ * 
+ * With O(log n) rounds in the tournament, total expected
+ * step complexity is O(log n) per process.
+ */
 public class TournamentTree {
     private final PoisonPill[] matches;
-    private final int n;
-    private final int leaves;
+    private final int numLeaves;
+    private final AtomicBoolean[] matchDecided;
 
     public TournamentTree(int n) {
-        this.n = n;
-        // Calculate tree size. For N processes, we need ~N matches.
-        // We simulate a perfect binary tree for simplicity.
-        this.leaves = Integer.highestOneBit(n) * 2; 
-        this.matches = new PoisonPill[leaves * 2];
+        // Build complete binary tree
+        this.numLeaves = Integer.highestOneBit(n - 1) << 1;
+        int treeSize = 2 * numLeaves;
         
-        // Initialize all nodes with 2-process Poison Pill objects
-        // Epsilon = 0.5 is good for 2-process matches
-        for (int i = 0; i < matches.length; i++) {
-            matches[i] = new PoisonPill(2, 0.5); 
+        // One PoisonPill per internal node
+        this.matches = new PoisonPill[treeSize];
+        this.matchDecided = new AtomicBoolean[treeSize];
+        
+        for (int i = 1; i < treeSize; i++) {
+            // Each match is 2-process with ε = 0.5 (optimal for 2 players)
+            matches[i] = new PoisonPill(2, 0.5);
+            matchDecided[i] = new AtomicBoolean(false);
         }
     }
 
-    // Returns true if this process is elected the global leader
+    /**
+     * Try to become the leader.
+     * 
+     * @param pid Process ID
+     * @return true if this process is elected leader
+     */
     public boolean elect(int pid) {
-        int node = leaves + pid; // Start at leaf
+        // Start at leaf position
+        int node = numLeaves + (pid % numLeaves);
         
         while (node > 1) {
             int parent = node / 2;
-            int side = node % 2; // 0 (Left) or 1 (Right)
+            int side = node % 2; // 0 = left child, 1 = right child
             
-            // Play the match at the parent node
-            // The argument 'side' acts as the local PID (0 or 1) for that match
-            int result = matches[parent].enter(side);
+            // Play the 2-process match
+            int result = playMatch(parent, side);
             
             if (result == 1) {
-                // WON: Advance to next level
+                // Won this match - advance to parent
                 node = parent;
             } else if (result == -1) {
-                // LOST: Drop out immediately
+                // Lost - eliminated
                 return false;
             } else {
-                // SURVIVE: In Poison Pill, 'Survive' means try again.
-                // For this simplistic tree, we treat survive as a retry loop 
-                // or just fail. To be robust, we'd loop here.
-                // Let's loop for robustness:
-                try { Thread.sleep(10); } catch (Exception e) {}
+                // Survived (both took antidote) - retry
+                // Reset and try again
+                matches[parent].reset();
+                try { Thread.sleep(1); } catch (Exception e) {}
             }
         }
         
-        // If we reached node 1 and won, we are the leader
+        // Reached root and won all matches!
         return true;
+    }
+    
+    private int playMatch(int matchId, int side) {
+        // Retry loop for Poison Pill
+        int maxRetries = 100;
+        for (int retry = 0; retry < maxRetries; retry++) {
+            if (matchDecided[matchId].get()) {
+                return -1; // Someone else won this match
+            }
+            
+            int result = matches[matchId].enter(side);
+            
+            if (result == 1) {
+                // I won!
+                matchDecided[matchId].set(true);
+                return 1;
+            } else if (result == -1) {
+                return -1;
+            }
+            
+            // Survived - small delay and retry
+            matches[matchId].reset();
+            try { Thread.sleep(1); } catch (Exception e) {}
+        }
+        
+        return -1; // Timeout, treat as loss
     }
 }

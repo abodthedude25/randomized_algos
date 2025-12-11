@@ -2,57 +2,73 @@ package consensus;
 
 import core.SharedCoin;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 
+/**
+ * Randomized Consensus Implementation (Figure 8.2)
+ * 
+ * From Theorem 8.15: If shared coins have agreement parameter δ,
+ * this algorithm terminates in expected O(1/δ) rounds.
+ * 
+ * With the Strong Coin (δ ≈ 0.24), we get O(1) expected rounds!
+ */
 public class RandomizedConsensus {
     private final int n;
     private final SharedCoin coin;
     
-    // Simulating the infinite array M[round][value]
-    // Key: "round_value" (e.g. "1_0" or "5_1") -> Value: True/False
+    // Simulating the infinite 2D array M[round][value]
+    // Key: "round_value" -> Value: Boolean
     private final ConcurrentHashMap<String, Boolean> M = new ConcurrentHashMap<>();
 
     public RandomizedConsensus(int n, SharedCoin coin) {
         this.n = n;
         this.coin = coin;
-        // Initial state: M[0,0] = True, M[0,1] = True [cite: 1049]
+        // Initial state: M[0,0] = M[0,1] = True (sentinel values)
         M.put("0_0", true);
         M.put("0_1", true);
     }
 
+    /**
+     * Decide on a value.
+     * 
+     * @param processId The calling process's ID
+     * @param myValue   The proposed value (0 or 1)
+     * @return The decided value (same for all processes)
+     */
     public int decide(int processId, int myValue) {
-        int i = 1; // Round number
+        int round = 1;
         int opinion = myValue;
 
         while (true) {
-            // 1. Write opinion
-            M.put(i + "_" + opinion, true);
+            // Step 1: Announce my opinion at this round
+            M.put(round + "_" + opinion, true);
 
-            // 2. Check if I am "Behind" (Opposite opinion in NEXT round?)
-            if (M.getOrDefault((i + 1) + "_" + (1 - opinion), false)) {
-                opinion = 1 - opinion; // Switch opinion
+            // Step 2: Check relative position to opponents
+            
+            // Am I BEHIND? (Opponent already in next round)
+            if (M.getOrDefault((round + 1) + "_" + (1 - opinion), false)) {
+                opinion = 1 - opinion; // Switch to their opinion
             }
-            // 3. Check if I am "Tied" (Opposite opinion in CURRENT round?)
-            else if (M.getOrDefault(i + "_" + (1 - opinion), false)) {
-                // Flip the coin to decide new opinion
+            // Am I TIED? (Opponent at same round)
+            else if (M.getOrDefault(round + "_" + (1 - opinion), false)) {
+                // Flip coin to break tie!
                 opinion = coin.flip(processId);
             }
-            // 4. Check if I am "Ahead" (Opposite opinion in PREV round?)
-            else if (M.getOrDefault((i - 1) + "_" + (1 - opinion), false)) {
-                // Someone else was recently valid, so I keep my opinion
+            // Am I ONE AHEAD? (Opponent at previous round)
+            else if (M.getOrDefault((round - 1) + "_" + (1 - opinion), false)) {
+                // Keep my opinion, but can't decide yet
             }
+            // Am I TWO+ AHEAD? (No opponent visible nearby)
             else {
-                // I am strictly ahead. I can decide!
-                // (In a real implementation, we might return here, but
-                // randomized algorithms usually require helping others converge)
+                // Safe to decide!
                 return opinion; 
             }
             
-            // Move to next round
-            i++;
+            round++;
             
-            // Failsafe for simulation loop
-            if (i > 1000) throw new RuntimeException("Did not converge (Coin too weak?)");
+            // Safety bound (shouldn't be needed with good coin)
+            if (round > 1000) {
+                throw new RuntimeException("Consensus did not converge - check coin implementation");
+            }
         }
     }
 }

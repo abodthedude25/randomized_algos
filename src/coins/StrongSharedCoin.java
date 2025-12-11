@@ -4,6 +4,15 @@ import core.SharedCoin;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.ThreadLocalRandom;
 
+/**
+ * Strong Shared Coin Implementation (Figure 8.3)
+ * 
+ * Uses a random walk to achieve constant agreement parameter δ > 0.24
+ * regardless of the number of processes.
+ * 
+ * Key insight: If 50n² random ±1 votes are cast, the sum will deviate
+ * past ±4n with probability > 0.24 (by Lemma 8.18).
+ */
 public class StrongSharedCoin implements SharedCoin {
     private final AtomicInteger[] count;
     private final AtomicInteger[] sum;
@@ -12,8 +21,7 @@ public class StrongSharedCoin implements SharedCoin {
 
     public StrongSharedCoin(int n) {
         this.n = n;
-        // In the slides, threshold is 50*n^2. 
-        // We use a smaller multiplier for demo speed, or pass it in.
+        // From the analysis: threshold is 50*n^2 for δ > 0.24
         this.threshold = 50 * n * n; 
         
         this.count = new AtomicInteger[n];
@@ -26,25 +34,20 @@ public class StrongSharedCoin implements SharedCoin {
 
     @Override
     public int flip(int processId) {
-        int myCount = 0;
-        int mySum = 0;
-
         // 1. The Random Walk Voting Phase
+        // Each process commits random +1/-1 votes until total count reaches threshold
         while (getTotalCount() < threshold) {
             int vote = ThreadLocalRandom.current().nextBoolean() ? 1 : -1;
             
-            // Update local register simulation
+            // Commit vote to my register
             count[processId].incrementAndGet();
             sum[processId].addAndGet(vote);
-            
-            // (In a real system, reading everyone else here is O(N))
         }
 
         // 2. The Decision Phase
-        int totalSum = getTotalSum();
-        
         // If total drift is positive, return 1. Else 0.
-        // The theory says this forces agreement with constant probability.
+        // With probability > 0.24, ALL processes see the same sign!
+        int totalSum = getTotalSum();
         return totalSum >= 0 ? 1 : 0;
     }
 

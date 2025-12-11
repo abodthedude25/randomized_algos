@@ -1,4 +1,5 @@
 package coins;
+
 import core.SharedCoin;
 import java.util.concurrent.ThreadLocalRandom;
 
